@@ -658,7 +658,15 @@ export interface ParsedCsvResult {
   errors: ParseError[];
   /** Total number of data rows (excluding headers and skipped rows) */
   rowCount: number;
+  /**
+   * Set when the file is a typed statement rather than a CSV; the headers and
+   * rows are then a read-only view of its records.
+   */
+  format?: StatementFormat;
 }
+
+/** Typed statement formats the parse call can report. */
+export type StatementFormat = "ofx";
 
 /** A template's mapping as the statement interpreter reads it. */
 export interface StatementMapping {
@@ -721,13 +729,17 @@ export interface InterpretedActivity {
   accountId: string | null;
   comment: string | null;
   isExternal: boolean | null;
+  /** The file's own id for the row, scoped to its account; null when it has none. */
+  sourceRecordId: string | null;
 }
 
 export type StatementDiagnostic =
   | { kind: "skipped"; sourceRow: number; reason: "mappedToSkip" | "skippedByUser" }
   | { kind: "unknownType"; sourceRow: number; raw: string }
   | { kind: "unsupportedInput" }
-  | { kind: "invalidNumber"; sourceRow: number; field: string };
+  | { kind: "invalidNumber"; sourceRow: number; field: string }
+  /** A record that corrects or deletes an earlier one; it is not applied. */
+  | { kind: "correction"; sourceRow: number; action: string; correctedId: string };
 
 export interface InterpretedStatement {
   activities: InterpretedActivity[];
