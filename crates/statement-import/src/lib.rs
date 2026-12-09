@@ -7,8 +7,9 @@
 //! row says; core converts the rows to its import contract and decides what
 //! they mean (accounting, classification, duplicate identity).
 //!
-//! Lot 1 ships one importer, the generic column mapper
-//! ([`generic::GenericMapper`]), configured by an import template.
+//! Importers: the generic column mapper ([`generic::GenericMapper`]),
+//! configured by an import template, and the OFX normalizer
+//! ([`ofx::OfxImporter`]) for bank and credit card statements.
 
 use chrono::{DateTime, NaiveDateTime, Utc};
 use serde::Serialize;
@@ -17,6 +18,7 @@ mod dates;
 pub mod generic;
 mod js;
 mod numbers;
+pub mod ofx;
 mod symbols;
 #[cfg(test)]
 mod tests;
@@ -32,11 +34,13 @@ pub struct StatementTable<'a> {
 }
 
 /// What a reader produced. Tables come from CSV and spreadsheets; a typed
-/// records format (OFX) adds its own variant, so importers match on it.
+/// records format keeps its records, so importers match on it.
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub enum StatementInput<'a> {
     Table(StatementTable<'a>),
+    /// The statements of an OFX or QFX file.
+    Ofx(&'a ofx::OfxDocument),
 }
 
 /// Interprets one statement source.
@@ -159,6 +163,9 @@ pub struct StatementRow {
     /// Whether a transfer crosses the tracked-account boundary, when the
     /// statement says so.
     pub is_external: Option<bool>,
+    /// The source's own id for the transaction, scoped so it is unique within
+    /// one account. Core keys duplicates by it instead of by the values.
+    pub source_record_id: Option<String>,
 }
 
 /// Something an importer reports about a row it did not turn into an
@@ -178,6 +185,16 @@ pub enum Diagnostic {
     UnknownType { source_row: usize, raw: String },
     /// The importer can't read this kind of input.
     UnsupportedInput,
+    /// The row replaces or deletes an earlier transaction. It is returned as
+    /// written and not applied; review shows it as an error.
+    #[serde(rename_all = "camelCase")]
+    Correction {
+        source_row: usize,
+        /// `REPLACE` or `DELETE`, as the statement writes it.
+        action: String,
+        /// The id of the transaction it corrects.
+        corrected_id: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
