@@ -95,6 +95,10 @@ pub struct ParsedCsvResult {
     pub errors: Vec<ParseError>,
     /// Total number of data rows (excluding headers and skipped rows)
     pub row_count: usize,
+    /// `"ofx"` when the file is an OFX or QFX statement. Its headers and rows
+    /// then show the transactions, one per row; they are not mapped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
 }
 
 /// Error encountered during CSV parsing.
@@ -154,6 +158,10 @@ pub fn parse_csv(content: &[u8], config: &ParseConfig) -> Result<ParsedCsvResult
         return parse_spreadsheet(content, config);
     }
 
+    if super::ofx_reader::looks_like_ofx(content) {
+        return parse_ofx(content, config);
+    }
+
     let mut errors = Vec::new();
 
     // Handle UTF-8 BOM and convert to string
@@ -184,6 +192,7 @@ pub fn parse_csv(content: &[u8], config: &ParseConfig) -> Result<ParsedCsvResult
         detected_config,
         errors,
         row_count,
+        format: None,
     })
 }
 
@@ -209,6 +218,7 @@ fn parse_spreadsheet(content: &[u8], config: &ParseConfig) -> Result<ParsedCsvRe
         detected_config,
         errors,
         row_count,
+        format: None,
     })
 }
 
@@ -227,6 +237,24 @@ fn spreadsheet_decimal_separator(config: &ParseConfig) -> char {
         _ => '.',
     }
 }
+
+/// An OFX statement's transactions as a table to show; import reads the
+/// statement itself (`interpret_statement`).
+fn parse_ofx(content: &[u8], config: &ParseConfig) -> Result<ParsedCsvResult> {
+    let document = super::ofx_reader::read_ofx(content)?;
+    let (headers, rows) = wealthfolio_statement_import::ofx::inspection_table(&document);
+    Ok(ParsedCsvResult {
+        row_count: rows.len(),
+        headers,
+        rows,
+        detected_config: config.clone(),
+        errors: Vec::new(),
+        format: Some(OFX_FORMAT.to_string()),
+    })
+}
+
+/// The `format` of a parsed OFX or QFX statement.
+pub const OFX_FORMAT: &str = "ofx";
 
 /// Detects the encoding of raw bytes.
 ///
